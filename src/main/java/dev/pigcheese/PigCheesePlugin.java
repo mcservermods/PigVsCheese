@@ -3022,6 +3022,11 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         if (!isBankerItem(e.getItemInHand())) return;
         BankerData bd = new BankerData();
         bd.upgrades = bankerUpgradesOf(e.getItemInHand()); // upgrades travel with the block
+                if (e.getItemInHand().hasItemMeta()) {
+            org.bukkit.persistence.PersistentDataContainer pdc = e.getItemInHand().getItemMeta().getPersistentDataContainer();
+            bd.uses = pdc.getOrDefault(new NamespacedKey(this, "banker_uses"), PersistentDataType.INTEGER, 0);
+            bd.windowStart = pdc.getOrDefault(new NamespacedKey(this, "banker_window"), PersistentDataType.LONG, 0L);
+        }
         bankerBlocks.put(blockKey(e.getBlockPlaced()), bd);
         saveBankers();
         msg(e.getPlayer(), "Banker block placed! Right-click it to deposit items, or throw items at it. Every " + BANKER_ITEMS_PER_POINT
@@ -3041,7 +3046,12 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             if (pl.getOpenInventory().getTopInventory().getHolder() instanceof BankerHolder bh && bh.key.equals(key)) pl.closeInventory();
         }
         for (BufferEntry be : bd.buffer) b.getWorld().dropItemNaturally(at, be.item); // collected items spill out
-        b.getWorld().dropItemNaturally(at, bankerItem(bd.upgrades));
+        ItemStack dropItem = bankerItem(bd.upgrades);
+        dropItem.editMeta(m -> {
+            m.getPersistentDataContainer().set(new NamespacedKey(this, "banker_uses"), PersistentDataType.INTEGER, bd.uses);
+            m.getPersistentDataContainer().set(new NamespacedKey(this, "banker_window"), PersistentDataType.LONG, bd.windowStart);
+        });
+        b.getWorld().dropItemNaturally(at, dropItem);
         saveBankers();
     }
 
@@ -4369,5 +4379,126 @@ public void onBlockPlace(BlockPlaceEvent e) {
     @EventHandler
     public void onMenuDrag(InventoryDragEvent e) {
         if (isMenu(e.getView().getTopInventory().getHolder())) e.setCancelled(true);
+    }
+        // ======================= ENCHANTMENT SHOP (/eshop) =======================
+    private static class EShopHolder implements InventoryHolder {
+        Inventory inv;
+        List<EShopEntry> results = new ArrayList<>();
+        int page;
+        String query = "";
+
+        @Override
+        public Inventory getInventory() {
+            return inv;
+        }
+    }
+
+    private record EShopEntry(Enchantment ench, int level, int price) {}
+
+    private static int eshopPrice(Enchantment e, int level) {
+        int base = e.getMaxLevel() <= 1 ? 600 : 300; // single-level enchantments cost more
+        return base << (level - 1);                   // the price doubles with every level
+    }
+
+    private static String eshopName(Enchantment e) {
+        return e.getKey().getKey().replace('_', ' ');
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onEShopCommand(PlayerCommandPreprocessEvent e) {
+        String msgText = e.getMessage().trim();
+        String lower = msgText.toLowerCase();
+        if (!lower.equals("/eshop") && !lower.startsWith("/eshop ")) return;
+        e.setCancelled(true);
+        openEShop(e.getPlayer(), msgText.length() > 6 ? msgText.substring(6).trim() : "", 0);
+    }
+
+    private void openEShop(Player p, String query, int page) {
+        String q = query == null ? "" : query.trim().toLowerCase();
+        String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
+        List<EShopEntry> results = new ArrayList<>();
+        for (Enchantment en : Registry.ENCHANTMENT) {
+            if (en.getKey().getKey().endsWith("_curse")) continue; // curses aren't for sale
+            String name = eshopName(en);
+            boolean ok = true;
+            for (String t : tokens) {
+                if (!name.contains(t)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            for (int lvl = 1; lvl <= Math.max(1, en.getMaxLevel()); lvl++) {
+                results.add(new EShopEntry(en, lvl, eshopPrice(en, lvl)));
+            }
+        }
+        results.sort(Comparator.comparing((EShopEntry x) -> eshopName(x.ench())).thenComparingInt(EShopEntry::level));
+
+        int pages = Math.max(1, (results.size() + 44) / 45);
+        int pg = Math.max(0, Math.min(page, pages - 1));
+        EShopHolder h = new EShopHolder();
+        h.results = results;
+        h.page = pg;
+        h.query = q;
+        Inventory inv = Bukkit.createInventory(h, 54, Component.text("Enchantment Shop"
+                + (q.isEmpty() ? "" : ": " + q) + " (" + (pg + 1) + "/" + pages + ")"));
+        h.inv = inv;
+        for (int i = 0; i < 45; i++) {
+            int idx = pg * 45 + i;
+            if (idx >= results.size()) break;
+            EShopEntry en = results.get(idx);
+            ItemStack book = new ItemStack(Material.ENCHANTED_BOOK);
+            book.editMeta(org.bukkit.inventory.meta.EnchantmentStorageMeta.class, m -> {
+                m.addStoredEnchant(en.ench(), en.level(), true);
+                m.lore(List.of(
+                        line("Price: " + en.price() + " points", NamedTextColor.GOLD),
+                        line("Click to buy this enchanted book", NamedTextColor.GRAY),
+                        line("Use it at an anvil (not on tier gear)", NamedTextColor.GRAY)));
+            });
+            inv.setItem(i, book);
+        }
+        inv.setItem(45, navItem(Material.ARROW, "Previous page", null));
+        inv.setItem(49, pointsIcon(p));
+        inv.setItem(53, navItem(Material.ARROW, "Next page", null));
+        p.openInventory(inv);
+    }
+
+    @EventHandler
+    public void onEShopClick(InventoryClickEvent e) {
+        Inventory top = e.getView().getTopInventory();
+        if (!(top.getHolder() instanceof EShopHolder h)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        if (e.getClickedInventory() == null || !e.getClickedInventory().equals(top)) return;
+        int slot = e.getSlot();
+        if (slot == 45) {
+            Bukkit.getScheduler().runTask(this, () -> openEShop(p, h.query, h.page - 1));
+            return;
+        }
+        if (slot == 53) {
+            Bukkit.getScheduler().runTask(this, () -> openEShop(p, h.query, h.page + 1));
+            return;
+        }
+        if (slot < 0 || slot >= 45) return;
+        int idx = h.page * 45 + slot;
+        if (idx >= h.results.size()) return;
+        EShopEntry en = h.results.get(idx);
+        PlayerData d = dataOf(p.getUniqueId());
+        if (d.points < en.price()) {
+            msg(p, "Not enough points (" + d.points + "/" + en.price() + ").", NamedTextColor.RED);
+            return;
+        }
+        d.points -= en.price();
+        ItemStack book = new ItemStack(Material.ENCHANTED_BOOK);
+        book.editMeta(org.bukkit.inventory.meta.EnchantmentStorageMeta.class, m -> m.addStoredEnchant(en.ench(), en.level(), true));
+        giveItem(p, book);
+        h.inv.setItem(49, pointsIcon(p));
+        msg(p, "Bought " + eshopName(en.ench()) + " " + en.level() + " for " + en.price() + " points. Points left: " + d.points, NamedTextColor.GREEN);
+        saveData();
+    }
+
+    @EventHandler
+    public void onEShopDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof EShopHolder) e.setCancelled(true);
     }
 }
