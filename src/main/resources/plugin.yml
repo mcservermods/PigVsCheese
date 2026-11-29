@@ -4,6 +4,9 @@ main: dev.pigcheese.PigCheesePlugin
 api-version: '1.21.11'
 description: "Pig vs Cheese team PvP with tiers, kill points, shop and team auction"
 commands:
+  eshop:
+    description: "Enchantment shop (enchanted books)"
+    usage: "/eshop [search]"
   teampig:
     description: "Put a player on Team Pig"
     usage: "/teampig <player>"
