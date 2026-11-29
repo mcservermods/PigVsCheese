@@ -1605,11 +1605,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             msg(p, "Pick an online teammate (not yourself).", NamedTextColor.RED);
             return;
         }
-        String a = teamOf(p), b = teamOf(target);
-        if (a == null || !a.equals(b)) {
-            msg(p, "You can only /tpa to players on your own team.", NamedTextColor.RED);
-            return;
-        }
+
         tpaRequests.put(target.getUniqueId(), new TpaRequest(p.getUniqueId(), System.currentTimeMillis() + TPA_EXPIRE_MS));
         msg(p, "Teleport request sent to " + target.getName() + " (expires in 60s).", NamedTextColor.GREEN);
         if (isInCombat(p)) {
@@ -1632,11 +1628,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             msg(p, "That player went offline.", NamedTextColor.RED);
             return;
         }
-        String a = teamOf(from), b = teamOf(p);
-        if (a == null || !a.equals(b)) {
-            msg(p, "That player is no longer on your team.", NamedTextColor.RED);
-            return;
-        }
+
         msg(p, "Accepted. " + from.getName() + " is teleporting to you.", NamedTextColor.GREEN);
         if (teleportPlayer(from, p.getLocation(), "/tpa")) {
             msg(from, "Teleported to " + p.getName() + ".", NamedTextColor.GREEN);
