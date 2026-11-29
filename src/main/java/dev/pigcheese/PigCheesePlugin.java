@@ -24,6 +24,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.block.Block;
+import org.bukkit.event.block.CrafterCraftEvent;
 import org.bukkit.entity.AbstractWindCharge;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
