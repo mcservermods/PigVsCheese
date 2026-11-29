@@ -2184,6 +2184,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             case "testnewplayer", "testguide", "testcombat", "testpunish", "testprotect", "testkill", "testgear", "testbalance"
                     -> adminTest(sender, name, args);
             case "setprice", "resetprice" -> adminPrice(sender, name, args);
+                            case "seteprice" -> adminEPrice(sender, args);
             case "settierall" -> adminTierAll(sender, args);
             case "event" -> adminEvent(sender, args);
             case "givebanker" -> adminGiveBanker(sender, args);
@@ -4395,9 +4396,12 @@ public void onBlockPlace(BlockPlaceEvent e) {
 
     private record EShopEntry(Enchantment ench, int level, int price) {}
 
-    private static int eshopPrice(Enchantment e, int level) {
-        int base = e.getMaxLevel() <= 1 ? 600 : 300; // single-level enchantments cost more
-        return base << (level - 1);                   // the price doubles with every level
+    private int eshopPrice(Enchantment e, int level) {
+        String k = "eprice." + e.getKey().getKey();
+        int exact = getConfig().getInt(k + "." + level, -1);
+        if (exact > 0) return exact; // a price set for this exact level
+        int base = getConfig().getInt(k + ".base", e.getMaxLevel() <= 1 ? 600 : 300);
+        return base << (level - 1);   // each level costs double the one before
     }
 
     private static String eshopName(Enchantment e) {
@@ -4500,5 +4504,67 @@ public void onBlockPlace(BlockPlaceEvent e) {
     @EventHandler
     public void onEShopDrag(InventoryDragEvent e) {
         if (e.getView().getTopInventory().getHolder() instanceof EShopHolder) e.setCancelled(true);
+    }
+        private Enchantment findEnchantment(String name) {
+        String n = name.toLowerCase().replace(' ', '_');
+        for (Enchantment e : Registry.ENCHANTMENT) {
+            if (e.getKey().getKey().equals(n)) return e;
+        }
+        return null;
+    }
+
+    private void adminEPrice(CommandSender sender, String[] args) {
+        if (args.length == 2 && args[0].equalsIgnoreCase("reset")) {
+            Enchantment en = findEnchantment(args[1]);
+            if (en == null) {
+                msg(sender, "Unknown enchantment. Examples: sharpness, mending, fire_aspect", NamedTextColor.RED);
+                return;
+            }
+            getConfig().set("eprice." + en.getKey().getKey(), null);
+            saveConfig();
+            msg(sender, eshopName(en) + " is back to its default prices.", NamedTextColor.YELLOW);
+            return;
+        }
+        if (args.length != 2 && args.length != 3) {
+            msg(sender, "Usage: /seteprice <enchantment> <price>   (level 1 price, each level doubles)", NamedTextColor.RED);
+            msg(sender, "   or: /seteprice <enchantment> <level> <price>   (exact price for one level)", NamedTextColor.RED);
+            msg(sender, "   or: /seteprice reset <enchantment>", NamedTextColor.RED);
+            return;
+        }
+        Enchantment en = findEnchantment(args[0]);
+        if (en == null) {
+            msg(sender, "Unknown enchantment. Examples: sharpness, mending, fire_aspect", NamedTextColor.RED);
+            return;
+        }
+        int price;
+        try {
+            price = Integer.parseInt(args[args.length - 1]);
+        } catch (NumberFormatException ex) {
+            price = 0;
+        }
+        if (price < 1 || price > 10_000_000) {
+            msg(sender, "The price must be between 1 and 10,000,000.", NamedTextColor.RED);
+            return;
+        }
+        String k = "eprice." + en.getKey().getKey();
+        if (args.length == 2) {
+            getConfig().set(k + ".base", price);
+            saveConfig();
+            msg(sender, eshopName(en) + " level 1 now costs " + price + " points, and each higher level costs double.", NamedTextColor.GREEN);
+            return;
+        }
+        int level;
+        try {
+            level = Integer.parseInt(args[1]);
+        } catch (NumberFormatException ex) {
+            level = 0;
+        }
+        if (level < 1 || level > Math.max(1, en.getMaxLevel())) {
+            msg(sender, eshopName(en) + " only has levels 1 to " + Math.max(1, en.getMaxLevel()) + ".", NamedTextColor.RED);
+            return;
+        }
+        getConfig().set(k + "." + level, price);
+        saveConfig();
+        msg(sender, eshopName(en) + " level " + level + " now costs " + price + " points.", NamedTextColor.GREEN);
     }
 }
