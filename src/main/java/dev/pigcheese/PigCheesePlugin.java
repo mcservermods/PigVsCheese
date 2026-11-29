@@ -1144,9 +1144,9 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             }
             if (it != null && isGear(it)) {
                 if (evRandomEnchants) {
-                    if (it.getEnchantments().isEmpty()) addRandomEnchants(it); // event: random enchantments
-                } else if (!it.getEnchantments().isEmpty()) {
-                    stripEnchants(it); // normal play: tier gear carries no enchantments
+                    if (!hasEventEnchants(it)) addRandomEnchants(it); // event: random enchantments
+                } else {
+                    removeEventEnchants(it); // only the event's enchantments go; permanent ones stay
                 }
             }
         }
@@ -1161,22 +1161,48 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         PlayerInventory inv = p.getInventory();
         ItemStack[] contents = inv.getContents();
         for (ItemStack it : contents) {
-            if (it != null && isGear(it)) stripEnchants(it);
+                        if (it != null && isGear(it)) removeEventEnchants(it);
         }
         inv.setContents(contents);
     }
 
-    /** Event enchants: ANY enchantment in the game, even ones that don't belong on this item. */
+    /** Event enchants: ANY enchantment, even ones that don't belong on this item. Permanent ones are never touched. */
     private void addRandomEnchants(ItemStack it) {
         List<Enchantment> pool = new ArrayList<>();
-        for (Enchantment e : Registry.ENCHANTMENT) pool.add(e);
+        for (Enchantment e : Registry.ENCHANTMENT) {
+            if (!it.containsEnchantment(e)) pool.add(e);
+        }
         Collections.shuffle(pool);
         int want = 3 + ThreadLocalRandom.current().nextInt(3); // 3-5 enchantments
         List<Enchantment> chosen = new ArrayList<>(pool.subList(0, Math.min(want, pool.size())));
+        StringBuilder added = new StringBuilder();
         it.editMeta(m -> {
             for (Enchantment e : chosen) {
                 m.addEnchant(e, 1 + ThreadLocalRandom.current().nextInt(Math.max(1, e.getMaxLevel())), true);
+                if (added.length() > 0) added.append(',');
+                added.append(e.getKey().getKey());
             }
+            m.getPersistentDataContainer().set(new NamespacedKey(this, "event_enchants"), PersistentDataType.STRING, added.toString());
+        });
+    }
+
+    private boolean hasEventEnchants(ItemStack it) {
+        return it.hasItemMeta() && it.getItemMeta().getPersistentDataContainer()
+                .has(new NamespacedKey(this, "event_enchants"), PersistentDataType.STRING);
+    }
+
+    private void removeEventEnchants(ItemStack it) {
+        if (!hasEventEnchants(it)) return;
+        NamespacedKey k = new NamespacedKey(this, "event_enchants");
+        String list = it.getItemMeta().getPersistentDataContainer().get(k, PersistentDataType.STRING);
+        it.editMeta(m -> {
+            if (list != null && !list.isEmpty()) {
+                for (String name : list.split(",")) {
+                    Enchantment en = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(name));
+                    if (en != null) m.removeEnchant(en);
+                }
+            }
+            m.getPersistentDataContainer().remove(k);
         });
     }
 
@@ -3810,7 +3836,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         }
 
         Inventory top = e.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING) return; // just their own inventory
+                if (top.getType() == InventoryType.CRAFTING || top.getType() == InventoryType.ANVIL || top.getType() == InventoryType.ENCHANTING) return;
 
         boolean clickedTop = e.getClickedInventory() != null && e.getClickedInventory().equals(top);
         if (clickedTop && isProtected(cursor)) e.setCancelled(true);
@@ -3827,7 +3853,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
     public void onGearDrag(InventoryDragEvent e) {
         if (!isProtected(e.getOldCursor())) return;
         Inventory top = e.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING) return;
+                if (top.getType() == InventoryType.CRAFTING || top.getType() == InventoryType.ANVIL || top.getType() == InventoryType.ENCHANTING) return;
         for (int slot : e.getRawSlots()) {
             if (slot < top.getSize()) {
                 e.setCancelled(true);
@@ -4457,7 +4483,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
                 m.lore(List.of(
                         line("Price: " + en.price() + " points", NamedTextColor.GOLD),
                         line("Click to buy this enchanted book", NamedTextColor.GRAY),
-                        line("Use it at an anvil (not on tier gear)", NamedTextColor.GRAY)));
+                        line("Use it at an anvil - it stays on your tier gear", NamedTextColor.GRAY)
             });
             inv.setItem(i, book);
         }
