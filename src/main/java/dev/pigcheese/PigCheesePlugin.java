@@ -1223,7 +1223,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         guide(p, "Upgrade tablet", "Craft a Banker Upgrade Tablet from one Banker Block (with no upgrades) + one hopper (hoppers can't be placed - they only exist for this recipe). Right-click a placed Banker Block while holding the tablet to upgrade it: every upgrade gives that block one extra deposit before its 5 minute timer. Upgrades stay on the block if you pick it up.");
         guide(p, "Teleports", "/spawn goes to your team's home. /tpa <teammate> asks a teammate to let you teleport to them (/tpaccept or /tpdeny).");
         guide(p, "Waypoints", "/createwaypoint <name> saves your location. /waypoints lists them: you can always see where they are, and pay 100 points to unlock teleporting to one forever. /managewaypoint to move, rename or delete.");
-        guide(p, "Disabled", "Redstone, explosives (TNT, crystals, anchors, fireworks), ender pearls, chorus fruit, elytra and minecarts. Boats, saddles, spears and riptide tridents are allowed.");
+        guide(p, "Disabled", "Redstone, Explosives (TNT, crystals, anchors, fireworks), ender pearls, chorus fruit, elytra and minecarts. Boats, saddles, spears and riptide tridents are allowed.");
         guide(p, "Spawn protection", "30 seconds after joining or respawning (it ends early if you attack someone).");
         guide(p, "Commands", "/help  /stats  /shop  /ah  /points  /duel  /spawn  /tpa  /waypoints  /createwaypoint  /managewaypoint");
         if (p.hasPermission("pigcheese.admin")) {
@@ -1288,7 +1288,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         inv.setItem(30, guideItem(Material.ENDER_EYE, "Waypoints",
                 "/createwaypoint <name> saves a spot.", "/waypoints shows them. Pay 100 points", "to unlock teleporting to one forever."));
         inv.setItem(31, guideItem(Material.BARRIER, "Disabled",
-                "Redstone, explosives, ender pearls,", "chorus fruit, elytra, minecarts.", "Boats, saddles, spears and riptide are fine."));
+                "Explosives, ender pearls,", "chorus fruit, elytra, minecarts.", "Boats, saddles, spears and riptide are fine."));
         inv.setItem(32, guideItem(Material.CLOCK, "Spawn protection",
                 "30 seconds after joining or respawning.", "It ends early if you attack someone."));
         inv.setItem(33, guideItem(Material.BOOK, "Need this again?",
@@ -3606,10 +3606,9 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler
-    public void onBlockPlace(BlockPlaceEvent e) {
+public void onBlockPlace(BlockPlaceEvent e) {
         Material placed = e.getBlockPlaced().getType();
         Material hand = e.getItemInHand().getType();
-        if (isRedstone(placed) || isRedstone(hand)) e.setCancelled(true);
         if (EXPLOSIVES.contains(placed.name()) || EXPLOSIVES.contains(hand.name())) e.setCancelled(true);
         if (placed == Material.NOTE_BLOCK && !isBankerItem(e.getItemInHand())) {
             e.setCancelled(true); // only banker blocks may be note blocks
@@ -3625,30 +3624,43 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         e.setCancelled(true); // no note-block sounds, so the banker block stays silent
     }
 
-    @EventHandler
-    public void onRedstoneSignal(BlockRedstoneEvent e) {
-        e.setNewCurrent(e.getOldCurrent());
+    private boolean movesBanker(List<Block> blocks) {
+        for (Block b : blocks) {
+            if (bankerBlocks.containsKey(blockKey(b))) return true;
+        }
+        return false;
     }
 
     @EventHandler
-    public void onPistonExtend(BlockPistonExtendEvent e) { e.setCancelled(true); }
+    public void onPistonExtend(BlockPistonExtendEvent e) {
+        if (movesBanker(e.getBlocks())) e.setCancelled(true);
+    }
 
     @EventHandler
-    public void onPistonRetract(BlockPistonRetractEvent e) { e.setCancelled(true); }
+    public void onPistonRetract(BlockPistonRetractEvent e) {
+        if (movesBanker(e.getBlocks())) e.setCancelled(true);
+    }
 
     @EventHandler
-    public void onDispense(BlockDispenseEvent e) { e.setCancelled(true); }
+    public void onDispense(BlockDispenseEvent e) {
+        String n = e.getItem().getType().name();
+        if (EXPLOSIVES.contains(n) || n.equals("ENDER_PEARL") || n.equals("WIND_CHARGE") || n.endsWith("MINECART")) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onCrafterCraft(CrafterCraftEvent e) {
+        ItemStack r = e.getResult();
+        if (isCombatGear(r) || (r.getType() == Material.NOTE_BLOCK && !isBankerItem(r))) e.setCancelled(true);
+    }
 
     // ---------------------------------------------------------------- movement items / explosive items disabled
     @EventHandler
     public void onUse(PlayerInteractEvent e) {
         if (e.useInteractedBlock() == Event.Result.DENY && e.useItemInHand() == Event.Result.DENY) return;
 
-        if (e.getClickedBlock() != null && isRedstone(e.getClickedBlock().getType())
-                && (e.getAction() == Action.RIGHT_CLICK_BLOCK || e.getAction() == Action.PHYSICAL)) {
-            e.setCancelled(true);
-            return;
-        }
+
 
         if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         ItemStack item = e.getItem();
@@ -3829,7 +3841,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
     // ---------------------------------------------------------------- shop (/shop) - every item that isn't banned
     private boolean isBannedItem(Material m) {
         String n = m.name();
-        if (isRedstone(m) || EXPLOSIVES.contains(n) || MOVEMENT_ITEMS.contains(n) || n.endsWith("MINECART")
+        if (EXPLOSIVES.contains(n) || MOVEMENT_ITEMS.contains(n) || n.endsWith("MINECART")
                 || isCombatGear(m) || OP_ONLY_ITEMS.contains(n)) return true;
         return n.contains("SPAWN_EGG") || n.contains("COMMAND_BLOCK") || n.startsWith("INFESTED_")
                 || n.startsWith("TEST_") || n.contains("SPAWNER") || n.startsWith("LEGACY_");
