@@ -1144,9 +1144,9 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             }
             if (it != null && isGear(it)) {
                 if (evRandomEnchants) {
-                    if (it.getEnchantments().isEmpty()) addRandomEnchants(it); // event: random enchantments
-                } else if (!it.getEnchantments().isEmpty()) {
-                    stripEnchants(it); // normal play: tier gear carries no enchantments
+                    if (!hasEventEnchants(it)) addEventEnchants(it);
+                } else if (hasEventEnchants(it)) {
+                    removeEventEnchants(it);
                 }
             }
         }
@@ -1161,7 +1161,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
         PlayerInventory inv = p.getInventory();
         ItemStack[] contents = inv.getContents();
         for (ItemStack it : contents) {
-            if (it != null && isGear(it)) stripEnchants(it);
+            if (it != null && isGear(it)) removeEventEnchants(it);
         }
         inv.setContents(contents);
     }
@@ -1580,7 +1580,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             return;
         }
         String a = teamOf(p), b = teamOf(target);
-        if (a == null || !a.equals(b)) {
+                if (false) {
             msg(p, "You can only /tpa to players on your own team.", NamedTextColor.RED);
             return;
         }
@@ -1607,7 +1607,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
             return;
         }
         String a = teamOf(from), b = teamOf(p);
-        if (a == null || !a.equals(b)) {
+                if (false) {
             msg(p, "That player is no longer on your team.", NamedTextColor.RED);
             return;
         }
@@ -3810,7 +3810,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         }
 
         Inventory top = e.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING) return; // just their own inventory
+        if (top.getType() == InventoryType.CRAFTING || top.getType() == InventoryType.ANVIL || top.getType() == InventoryType.ENCHANTING) return;
 
         boolean clickedTop = e.getClickedInventory() != null && e.getClickedInventory().equals(top);
         if (clickedTop && isProtected(cursor)) e.setCancelled(true);
@@ -3827,7 +3827,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
     public void onGearDrag(InventoryDragEvent e) {
         if (!isProtected(e.getOldCursor())) return;
         Inventory top = e.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING) return;
+                if (top.getType() == InventoryType.CRAFTING || top.getType() == InventoryType.ANVIL || top.getType() == InventoryType.ENCHANTING) return;
         for (int slot : e.getRawSlots()) {
             if (slot < top.getSize()) {
                 e.setCancelled(true);
@@ -4457,7 +4457,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
                 m.lore(List.of(
                         line("Price: " + en.price() + " points", NamedTextColor.GOLD),
                         line("Click to buy this enchanted book", NamedTextColor.GRAY),
-                        line("Use it at an anvil (not on tier gear)", NamedTextColor.GRAY)));
+                        line("Use it at an anvil - it stays on your tier gear", NamedTextColor.GRAY)));
             });
             inv.setItem(i, book);
         }
@@ -4566,5 +4566,47 @@ public void onBlockPlace(BlockPlaceEvent e) {
         getConfig().set(k + "." + level, price);
         saveConfig();
         msg(sender, eshopName(en) + " level " + level + " now costs " + price + " points.", NamedTextColor.GREEN);
+    }
+        private void addEventEnchants(ItemStack it) {
+        List<Enchantment> pool = new ArrayList<>();
+        for (Enchantment e : Registry.ENCHANTMENT) {
+            if (!it.containsEnchantment(e)) pool.add(e); // never overwrite a permanent enchantment
+        }
+        Collections.shuffle(pool);
+        int want = 3 + ThreadLocalRandom.current().nextInt(3);
+        List<Enchantment> chosen = new ArrayList<>(pool.subList(0, Math.min(want, pool.size())));
+        StringBuilder names = new StringBuilder();
+        for (Enchantment c : chosen) {
+            if (names.length() > 0) names.append(',');
+            names.append(c.getKey().getKey());
+        }
+        String marker = names.toString();
+        NamespacedKey markerKey = new NamespacedKey(this, "event_enchants");
+        it.editMeta(m -> {
+            for (Enchantment c : chosen) {
+                m.addEnchant(c, 1 + ThreadLocalRandom.current().nextInt(Math.max(1, c.getMaxLevel())), true);
+            }
+            m.getPersistentDataContainer().set(markerKey, PersistentDataType.STRING, marker);
+        });
+    }
+
+    private boolean hasEventEnchants(ItemStack it) {
+        return it.hasItemMeta() && it.getItemMeta().getPersistentDataContainer()
+                .has(new NamespacedKey(this, "event_enchants"), PersistentDataType.STRING);
+    }
+
+    private void removeEventEnchants(ItemStack it) {
+        if (!hasEventEnchants(it)) return;
+        NamespacedKey markerKey = new NamespacedKey(this, "event_enchants");
+        String list = it.getItemMeta().getPersistentDataContainer().get(markerKey, PersistentDataType.STRING);
+        it.editMeta(m -> {
+            if (list != null && !list.isEmpty()) {
+                for (String name : list.split(",")) {
+                    Enchantment en = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(name));
+                    if (en != null) m.removeEnchant(en);
+                }
+            }
+            m.getPersistentDataContainer().remove(markerKey);
+        });
     }
 }
