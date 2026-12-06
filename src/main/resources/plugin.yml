@@ -4,6 +4,10 @@ main: dev.pigcheese.PigCheesePlugin
 api-version: '1.21.11'
 description: "Pig vs Cheese team PvP with tiers, kill points, shop and team auction"
 commands:
+  givepirate:
+    description: "Give a player a pirate token"
+    usage: "/givepirate <player>"
+    permission: pigcheese.admin
   seteprice:
     description: "Change the price of an enchanted book"
     usage: "/seteprice <enchantment> [level] <price> | /seteprice reset <enchantment>"
