@@ -4147,7 +4147,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         ItemStack give = en.stack().clone();
         give.setAmount(qty);
         giveItem(p, give);
-                maybePirateToken(p);
+        if (cost >= 1) maybePirateToken(p, 0.001); // /shop: 0.1% chance
         h.inv.setItem(49, pointsIcon(p));
         p.sendMessage(Component.text("Bought " + qty + " for " + cost + " points. Left: " + d.points, NamedTextColor.GREEN));
         saveData();
@@ -4502,7 +4502,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         ItemStack book = new ItemStack(Material.ENCHANTED_BOOK);
         book.editMeta(org.bukkit.inventory.meta.EnchantmentStorageMeta.class, m -> m.addStoredEnchant(en.ench(), en.level(), true));
         giveItem(p, book);
-        maybePirateToken(p);
+        maybePirateToken(p, 0.10); // /eshop: 10% chance
         h.inv.setItem(49, pointsIcon(p));
         msg(p, "Bought " + eshopName(en.ench()) + " " + en.level() + " for " + en.price() + " points. Points left: " + d.points, NamedTextColor.GREEN);
         saveData();
@@ -4796,5 +4796,13 @@ public void onBlockPlace(BlockPlaceEvent e) {
         }
         giveItem(t, pirateTokenItem());
         msg(p, "Gave " + t.getName() + " a pirate token.", NamedTextColor.GREEN);
+    }
+        /** Same as maybePirateToken(p), but with its own chance (0.001 = 0.1%, 0.10 = 10%). */
+    private void maybePirateToken(Player p, double chance) {
+        if (isPirate(p)) return;
+        if (ThreadLocalRandom.current().nextDouble() >= chance) return;
+        giveItem(p, pirateTokenItem());
+        msg(p, "You found a Pirate Token! Right-click it for infinite points for 1 minute.", NamedTextColor.GOLD);
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
     }
 }
