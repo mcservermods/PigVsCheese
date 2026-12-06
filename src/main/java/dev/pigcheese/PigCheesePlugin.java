@@ -3152,7 +3152,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
                 + " (total " + d.points + "). " + toNext + " more items until your next point. Deposits left on this block: "
                 + usesLeft(bd) + "/" + (1 + bd.upgrades) + ".", NamedTextColor.GOLD);
         h.inv.setItem(20, bankerInfo(p, bd));
-                        maybePirateToken(p, PIRATE_CHANCE_BANKER);
+                maybePirateToken(p);
     }
 
     @EventHandler
@@ -4146,7 +4146,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         d.points -= cost;
         ItemStack give = en.stack().clone();
         give.setAmount(qty);
-                if (cost >= 1) maybePirateToken(p, PIRATE_CHANCE_SHOP);
+        giveItem(p, give);
                 maybePirateToken(p);
         h.inv.setItem(49, pointsIcon(p));
         p.sendMessage(Component.text("Bought " + qty + " for " + cost + " points. Left: " + d.points, NamedTextColor.GREEN));
@@ -4617,8 +4617,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         });
     }
         // ======================= PIRATE TOKEN =======================
-    private static final double PIRATE_CHANCE_SHOP = 0.005;   // /shop purchases: 0.5%
-    private static final double PIRATE_CHANCE_BANKER = 0.03;  // banker deposits: 3%
+    private static final double PIRATE_CHANCE = 0.03;          // chance per shop purchase / banker deposit
     private static final long PIRATE_DURATION_MS = 60_000L;    // infinite points for 1 minute
     private static final long PIRATE_COOLDOWN_MS = 3_600_000L; // one use per hour per player
     private static final int PIRATE_POINTS = 1_000_000_000;
@@ -4695,9 +4694,9 @@ public void onBlockPlace(BlockPlaceEvent e) {
     }
 
     /** Small chance to receive a Pirate Token after a shop purchase or banker deposit. */
-    private void maybePirateToken(Player p, double chance) {
+    private void maybePirateToken(Player p) {
         if (isPirate(p)) return;
-        if (ThreadLocalRandom.current().nextDouble() >= chance) return;
+        if (ThreadLocalRandom.current().nextDouble() >= PIRATE_CHANCE) return;
         giveItem(p, pirateTokenItem());
         msg(p, "You found a Pirate Token! Right-click it for infinite points for 1 minute.", NamedTextColor.GOLD);
         p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
