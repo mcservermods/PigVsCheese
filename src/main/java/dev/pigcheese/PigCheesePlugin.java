@@ -3152,6 +3152,7 @@ public class PigCheesePlugin extends JavaPlugin implements Listener {
                 + " (total " + d.points + "). " + toNext + " more items until your next point. Deposits left on this block: "
                 + usesLeft(bd) + "/" + (1 + bd.upgrades) + ".", NamedTextColor.GOLD);
         h.inv.setItem(20, bankerInfo(p, bd));
+                maybePirateToken(p);
     }
 
     @EventHandler
@@ -4146,6 +4147,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         ItemStack give = en.stack().clone();
         give.setAmount(qty);
         giveItem(p, give);
+                maybePirateToken(p);
         h.inv.setItem(49, pointsIcon(p));
         p.sendMessage(Component.text("Bought " + qty + " for " + cost + " points. Left: " + d.points, NamedTextColor.GREEN));
         saveData();
@@ -4325,6 +4327,10 @@ public void onBlockPlace(BlockPlaceEvent e) {
             giveItem(p, found.item.clone());
             p.sendMessage(Component.text("Listing cancelled, item returned.", NamedTextColor.YELLOW));
         } else {
+            if (isPirate(p)) {
+                msg(p, "Pirate tokens don't work on the auction.", NamedTextColor.RED);
+                return;
+            }
             PlayerData buyer = dataOf(p.getUniqueId());
             if (buyer.points < found.price) {
                 p.sendMessage(Component.text("Not enough points (" + buyer.points + "/" + found.price + ").", NamedTextColor.RED));
@@ -4496,6 +4502,7 @@ public void onBlockPlace(BlockPlaceEvent e) {
         ItemStack book = new ItemStack(Material.ENCHANTED_BOOK);
         book.editMeta(org.bukkit.inventory.meta.EnchantmentStorageMeta.class, m -> m.addStoredEnchant(en.ench(), en.level(), true));
         giveItem(p, book);
+        maybePirateToken(p);
         h.inv.setItem(49, pointsIcon(p));
         msg(p, "Bought " + eshopName(en.ench()) + " " + en.level() + " for " + en.price() + " points. Points left: " + d.points, NamedTextColor.GREEN);
         saveData();
@@ -4608,5 +4615,186 @@ public void onBlockPlace(BlockPlaceEvent e) {
             }
             m.getPersistentDataContainer().remove(markerKey);
         });
+    }
+        // ======================= PIRATE TOKEN =======================
+    private static final double PIRATE_CHANCE = 0.03;          // chance per shop purchase / banker deposit
+    private static final long PIRATE_DURATION_MS = 60_000L;    // infinite points for 1 minute
+    private static final long PIRATE_COOLDOWN_MS = 3_600_000L; // one use per hour per player
+    private static final int PIRATE_POINTS = 1_000_000_000;
+
+    private File pirateFile;
+    private boolean pirateLoaded;
+    private final Map<UUID, long[]> pirate = new HashMap<>();       // active: {endsAt, realPoints, pointsEarnedAtStart}
+    private final Map<UUID, Long> pirateCooldown = new HashMap<>(); // when each player may use a token again
+
+    private ItemStack pirateTokenItem() {
+        ItemStack it = new ItemStack(Material.GOLD_NUGGET);
+        it.editMeta(m -> {
+            m.displayName(line("Pirate Token", NamedTextColor.GOLD));
+            m.lore(List.of(
+                    line("Right-click to use.", NamedTextColor.GRAY),
+                    line("Infinite kill points for 1 minute!", NamedTextColor.YELLOW),
+                    line("Usable once per hour.", NamedTextColor.GRAY)));
+            m.getPersistentDataContainer().set(new NamespacedKey(this, "pirate_token"), PersistentDataType.BYTE, (byte) 1);
+        });
+        return it;
+    }
+
+    private boolean isPirateToken(ItemStack i) {
+        return i != null && i.getType() == Material.GOLD_NUGGET && i.hasItemMeta()
+                && i.getItemMeta().getPersistentDataContainer().has(new NamespacedKey(this, "pirate_token"), PersistentDataType.BYTE);
+    }
+
+    private void pirateInit() {
+        if (pirateLoaded) return;
+        pirateLoaded = true;
+        pirateFile = new File(getDataFolder(), "pirate.yml");
+        YamlConfiguration cfg = YamlConfiguration.loadConfiguration(pirateFile);
+        ConfigurationSection cd = cfg.getConfigurationSection("cooldown");
+        if (cd != null) {
+            for (String k : cd.getKeys(false)) {
+                try {
+                    pirateCooldown.put(UUID.fromString(k), cd.getLong(k));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        ConfigurationSection ac = cfg.getConfigurationSection("active");
+        if (ac != null) {
+            for (String k : ac.getKeys(false)) {
+                try {
+                    pirate.put(UUID.fromString(k), new long[]{ac.getLong(k + ".ends"), ac.getLong(k + ".saved"), ac.getLong(k + ".snap")});
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        Bukkit.getScheduler().runTaskTimer(this, this::pirateTick, 20L, 20L);
+    }
+
+    private void savePirate() {
+        if (pirateFile == null) return;
+        YamlConfiguration cfg = new YamlConfiguration();
+        for (Map.Entry<UUID, Long> en : pirateCooldown.entrySet()) cfg.set("cooldown." + en.getKey(), en.getValue());
+        for (Map.Entry<UUID, long[]> en : pirate.entrySet()) {
+            String b = "active." + en.getKey();
+            cfg.set(b + ".ends", en.getValue()[0]);
+            cfg.set(b + ".saved", en.getValue()[1]);
+            cfg.set(b + ".snap", en.getValue()[2]);
+        }
+        try {
+            cfg.save(pirateFile);
+        } catch (IOException ex) {
+            getLogger().warning("Could not save pirate.yml: " + ex.getMessage());
+        }
+    }
+
+    private boolean isPirate(Player p) {
+        pirateInit();
+        return pirate.containsKey(p.getUniqueId());
+    }
+
+    /** Small chance to receive a Pirate Token after a shop purchase or banker deposit. */
+    private void maybePirateToken(Player p) {
+        if (isPirate(p)) return;
+        if (ThreadLocalRandom.current().nextDouble() >= PIRATE_CHANCE) return;
+        giveItem(p, pirateTokenItem());
+        msg(p, "You found a Pirate Token! Right-click it for infinite points for 1 minute.", NamedTextColor.GOLD);
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
+    }
+
+    private void endPirate(UUID id) {
+        long[] st = pirate.remove(id);
+        if (st == null) return;
+        PlayerData d = dataOf(id);
+        long restored = st[1] + Math.max(0, d.pointsEarned - st[2]); // real points + what you earned meanwhile
+        d.points = (int) Math.min(Integer.MAX_VALUE, restored);
+        savePirate();
+        saveData();
+        Player p = Bukkit.getPlayer(id);
+        if (p != null) msg(p, "Pirate mode is over - your points are back to " + d.points + ".", NamedTextColor.GOLD);
+    }
+
+    private void pirateTick() {
+        long now = System.currentTimeMillis();
+        for (UUID id : new ArrayList<>(pirate.keySet())) {
+            long[] st = pirate.get(id);
+            if (st == null) continue;
+            if (now >= st[0]) {
+                endPirate(id);
+                continue;
+            }
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) {
+                p.sendActionBar(Component.text("PIRATE MODE: infinite points - " + ((st[0] - now + 999) / 1000) + "s left", NamedTextColor.GOLD));
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onPirateUse(PlayerInteractEvent e) {
+        if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        Player p = e.getPlayer();
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        if (!isPirateToken(hand)) return;
+        e.setCancelled(true);
+        pirateInit();
+        UUID id = p.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (pirate.containsKey(id)) {
+            msg(p, "Pirate mode is already running!", NamedTextColor.RED);
+            return;
+        }
+        long ready = pirateCooldown.getOrDefault(id, 0L);
+        if (now < ready) {
+            msg(p, "You can only use a Pirate Token once an hour. Try again in " + ((ready - now + 59_999) / 60_000)
+                    + " minute(s). The token wasn't used up.", NamedTextColor.RED);
+            return;
+        }
+        ItemStack left = hand.clone();
+        left.setAmount(hand.getAmount() - 1);
+        p.getInventory().setItemInMainHand(left.getAmount() <= 0 ? null : left);
+        PlayerData d = dataOf(id);
+        pirate.put(id, new long[]{now + PIRATE_DURATION_MS, d.points, d.pointsEarned});
+        d.points = PIRATE_POINTS;
+        pirateCooldown.put(id, now + PIRATE_COOLDOWN_MS);
+        savePirate();
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 0.8f);
+        msg(p, "PIRATE MODE! Everything in the shops is free for 60 seconds. Spend away!", NamedTextColor.GOLD);
+    }
+
+    @EventHandler
+    public void onPirateJoin(PlayerJoinEvent e) {
+        pirateInit();
+        long[] st = pirate.get(e.getPlayer().getUniqueId());
+        if (st != null && System.currentTimeMillis() >= st[0]) endPirate(e.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPirateQuit(PlayerQuitEvent e) {
+        pirateInit();
+        if (pirate.containsKey(e.getPlayer().getUniqueId())) endPirate(e.getPlayer().getUniqueId());
+    }
+
+    /** /givepirate [player] - operators, for testing. */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onGivePirate(PlayerCommandPreprocessEvent e) {
+        String m = e.getMessage().trim();
+        String lower = m.toLowerCase();
+        if (!lower.equals("/givepirate") && !lower.startsWith("/givepirate ")) return;
+        e.setCancelled(true);
+        Player p = e.getPlayer();
+        if (!p.hasPermission("pigcheese.admin")) {
+            msg(p, "Operators only.", NamedTextColor.RED);
+            return;
+        }
+        String[] parts = m.split("\\s+");
+        Player t = parts.length > 1 ? Bukkit.getPlayerExact(parts[1]) : p;
+        if (t == null) {
+            msg(p, "That player isn't online.", NamedTextColor.RED);
+            return;
+        }
+        giveItem(t, pirateTokenItem());
+        msg(p, "Gave " + t.getName() + " a pirate token.", NamedTextColor.GREEN);
     }
 }
